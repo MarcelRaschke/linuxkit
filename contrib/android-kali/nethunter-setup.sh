@@ -490,7 +490,8 @@ fi
 
 # --- mount and enter --------------------------------------------------------
 
-kali_mount || { echo "Mount failed — is Magisk root active?"; exit 1; }
+# On failure, undo the mounts that did succeed before giving up.
+kali_mount || { kali_umount; echo "Mount failed — is Magisk root active?"; exit 1; }
 
 # Trap ensures cleanup even on Ctrl-C or unexpected exit
 trap kali_cleanup EXIT INT TERM
@@ -538,6 +539,23 @@ STOP
 
 # ---- WiFi monitor mode (root only) -----------------------------------------
 
+# Run a setup script that was written to ${KALI_INSTALL_DIR}/tmp/<name>
+# inside Kali, through the generated 'kali' launcher. The launcher gives the
+# script Kali's own PATH and environment (the caller's Termux/Android PATH has
+# no /usr/bin), mounts /proc, /sys and /dev in root mode (apt needs /dev/null),
+# binds them in proot mode, and cleans up afterwards. The script is removed
+# whether it succeeds or not, and a failure stops the setup with a message
+# instead of being reported as success.
+run_kali_script() {
+  local name="$1" what="$2"
+  local rc=0
+  "$KALI_LAUNCH_SCRIPT" /bin/bash "/tmp/${name}" || rc=$?
+  rm -f "${KALI_INSTALL_DIR}/tmp/${name}"
+  if [ "$rc" -ne 0 ]; then
+    error "${what} failed inside Kali (exit ${rc}). Check the output above, then re-run the setup."
+  fi
+}
+
 setup_wifi_monitor() {
   if ! $USE_ROOT; then
     warn "--wifi-monitor requires --root (skipping)"
@@ -557,6 +575,7 @@ setup_wifi_monitor() {
   local wifi_script="${KALI_INSTALL_DIR}/tmp/wifi-monitor-setup.sh"
   cat > "$wifi_script" <<'INNER'
 #!/bin/bash
+set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y aircrack-ng iw wireless-tools rfkill
@@ -564,8 +583,7 @@ apt-get install -y aircrack-ng iw wireless-tools rfkill
 iw --version && echo "iw installed OK"
 INNER
   chmod +x "$wifi_script"
-  su -c "chroot ${KALI_INSTALL_DIR} /bin/bash /tmp/wifi-monitor-setup.sh"
-  rm -f "$wifi_script"
+  run_kali_script wifi-monitor-setup.sh "WiFi monitor tool installation"
 
   # Append a wmon helper inside the chroot launch script
   cat >> "$KALI_LAUNCH_SCRIPT" <<'SHORTCUT'
@@ -634,6 +652,7 @@ install_kali_tools() {
   local tool_script="${KALI_INSTALL_DIR}/tmp/install-tools.sh"
   cat > "$tool_script" <<'INNER'
 #!/bin/bash
+set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 
@@ -660,16 +679,7 @@ apt-get clean
 rm -rf /var/lib/apt/lists/*
 INNER
   chmod +x "$tool_script"
-
-  if $USE_ROOT; then
-    su -c "chroot ${KALI_INSTALL_DIR} /bin/bash /tmp/install-tools.sh"
-  else
-    proot --link2symlink -0 -r "$KALI_INSTALL_DIR" \
-      -b /proc -b /dev -b /sys \
-      /bin/bash /tmp/install-tools.sh
-  fi
-
-  rm -f "$tool_script"
+  run_kali_script install-tools.sh "Kali tools installation"
   success "Kali tools installed"
 }
 
@@ -679,12 +689,19 @@ configure_vnc() {
   info "Configuring VNC server inside Kali..."
 
   local vnc_password
-  vnc_password=$(tr -dc 'a-zA-Z0-9' < /dev/urandom | head -c8)
+  # head exits after 8 bytes, so tr is killed by SIGPIPE. Under
+  # 'set -euo pipefail' that non-zero status would abort the whole setup,
+  # hence '|| true'. LC_ALL=C makes tr treat /dev/urandom as plain bytes.
+  vnc_password=$(LC_ALL=C tr -dc 'a-zA-Z0-9' < /dev/urandom | head -c8 || true)
+  if [ "${#vnc_password}" -ne 8 ]; then
+    error "Could not generate a VNC password."
+  fi
 
   mkdir -p "${KALI_INSTALL_DIR}/tmp"
   local vnc_setup="${KALI_INSTALL_DIR}/tmp/vnc-setup.sh"
   cat > "$vnc_setup" <<INNER
 #!/bin/bash
+set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y tigervnc-standalone-server xfce4 xfce4-terminal dbus-x11
@@ -701,16 +718,7 @@ chmod +x /root/.vnc/xstartup
 echo "VNC packages installed."
 INNER
   chmod +x "$vnc_setup"
-
-  if $USE_ROOT; then
-    su -c "chroot ${KALI_INSTALL_DIR} /bin/bash /tmp/vnc-setup.sh"
-  else
-    proot --link2symlink -0 -r "$KALI_INSTALL_DIR" \
-      -b /proc -b /dev -b /sys \
-      /bin/bash /tmp/vnc-setup.sh
-  fi
-
-  rm -f "$vnc_setup"
+  run_kali_script vnc-setup.sh "VNC setup"
 
   success "VNC configured. Run 'kali --vnc' to start graphical desktop"
   success "  VNC password: ${vnc_password}  (save this — change with 'kali vncpasswd')"
