@@ -1,0 +1,15 @@
+[book]
+title = "LinuxKit"
+description = "Documentation for LinuxKit, a toolkit for building secure, portable and lean operating systems for containers"
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "book"
+# Fail the build if a page listed in docs/SUMMARY.md does not exist,
+# instead of silently creating an empty placeholder.
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/MarcelRaschke/linuxkit"
+edit-url-template = "https://github.com/MarcelRaschke/linuxkit/edit/master/{path}"
