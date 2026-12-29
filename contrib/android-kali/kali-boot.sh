@@ -36,19 +36,21 @@ BOOT_DELAY=15
 # Start the Kali SSH server on boot (recommended).
 # Connect over USB tethering or WiFi: ssh -p 2222 root@<tablet-ip>
 #
-# SECURITY WARNING: SSH starts with PasswordAuthentication=yes and
-# PermitRootLogin=yes. Before exposing the tablet to any network, set
-# a strong root password inside Kali:
-#   kali passwd root
-#
-# RECOMMENDED: Switch to key-based authentication to disable passwords.
-# Inside Kali, add your public key once, then disable password auth:
-#   mkdir -p /root/.ssh && chmod 700 /root/.ssh
-#   echo "ssh-ed25519 AAAA... yourkey" >> /root/.ssh/authorized_keys
-#   chmod 600 /root/.ssh/authorized_keys
-# Then change the sshd line below to add: -o "PasswordAuthentication no"
+# SSH listens on every network the tablet joins, so by default it only
+# accepts key-based logins. Add your public key inside Kali once:
+#   kali mkdir -p /root/.ssh
+#   kali chmod 700 /root/.ssh
+#   echo "ssh-ed25519 AAAA... you@laptop" | kali tee -a /root/.ssh/authorized_keys
+#   kali chmod 600 /root/.ssh/authorized_keys
+# Without a key in /root/.ssh/authorized_keys the SSH server is not started
+# (see ~/.kali-boot.log).
 START_SSH=true
 SSH_PORT=2222
+
+# Allow root logins with a password as well as with keys. Leave this off
+# unless you cannot use keys; if you turn it on, first set a strong root
+# password with: kali passwd root
+SSH_ALLOW_PASSWORD=false
 
 # Start a VNC server on boot for graphical desktop access.
 # Requires: nethunter-setup.sh --vnc
@@ -90,13 +92,30 @@ if ! command -v kali &>/dev/null; then
 fi
 
 if $START_SSH; then
-  echo "[*] Starting Kali SSH server on port ${SSH_PORT}..."
-  kali /usr/sbin/sshd -p "${SSH_PORT}" \
-    -o "PermitRootLogin yes" \
-    -o "PasswordAuthentication yes" \
-    -o "PrintLastLog no" && \
-    echo "[OK] SSH started" || \
-    echo "[!!] SSH failed to start"
+  ssh_auth=()
+  if $SSH_ALLOW_PASSWORD; then
+    echo "[WW] SSH_ALLOW_PASSWORD=true: root can log in with a password"
+    ssh_auth=(-o "PermitRootLogin yes" -o "PasswordAuthentication yes")
+  elif kali test -s /root/.ssh/authorized_keys; then
+    ssh_auth=(-o "PermitRootLogin prohibit-password"
+              -o "PasswordAuthentication no"
+              -o "KbdInteractiveAuthentication no")
+  else
+    echo "[!!] SSH not started: no key in /root/.ssh/authorized_keys inside Kali"
+    echo "     Add one (see the top of this script) or set SSH_ALLOW_PASSWORD=true"
+  fi
+
+  if [ "${#ssh_auth[@]}" -gt 0 ]; then
+    echo "[*] Starting Kali SSH server on port ${SSH_PORT}..."
+    # sshd refuses to start without its privilege separation directory,
+    # which lives on the chroot's /run and is gone after every reboot.
+    kali /bin/sh -c 'mkdir -p /run/sshd && exec /usr/sbin/sshd "$@"' sshd \
+      -p "${SSH_PORT}" \
+      "${ssh_auth[@]}" \
+      -o "PrintLastLog no" && \
+      echo "[OK] SSH started" || \
+      echo "[!!] SSH failed to start"
+  fi
 fi
 
 if $START_VNC; then

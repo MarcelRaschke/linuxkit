@@ -150,6 +150,12 @@ chmod +x ~/.termux/boot/kali-boot.sh
 Open the **Termux:Boot** app once after install to activate it, then reboot
 to verify the script runs automatically.
 
+For SSH on a fixed port, optional VNC and a log file, copy the bundled
+[`kali-boot.sh`](kali-boot.sh) to `~/.termux/boot/` instead. It only accepts
+SSH key logins: add your public key to `/root/.ssh/authorized_keys` inside
+Kali first (the commands are at the top of the script), otherwise it leaves
+SSH off and says why in `~/.kali-boot.log`.
+
 ## See Also
 
 - [`docs/platform-pritom-tablet.md`](../../docs/platform-pritom-tablet.md) — Full platform documentation

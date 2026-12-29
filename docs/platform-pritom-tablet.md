@@ -209,9 +209,17 @@ Get-NetIPAddress | Where-Object { $_.IPAddress -like "192.168.*" }
 ```bash
 # Inside Kali (run 'kali' first in Termux)
 apt-get install -y openssh-server
-passwd root            # set a root password
-/usr/sbin/sshd -p 2222 -o "PermitRootLogin yes" -o "PasswordAuthentication yes"
+mkdir -p /root/.ssh /run/sshd && chmod 700 /root/.ssh
+# paste the public key of your computer (e.g. ~/.ssh/id_ed25519.pub):
+echo "ssh-ed25519 AAAA... you@laptop" >> /root/.ssh/authorized_keys
+chmod 600 /root/.ssh/authorized_keys
+/usr/sbin/sshd -p 2222 -o "PermitRootLogin prohibit-password" -o "PasswordAuthentication no"
 ```
+
+The server listens on every network the tablet joins, so it only accepts
+keys. If you cannot use keys, set a strong root password with `passwd root`
+and start `sshd` with `-o "PermitRootLogin yes" -o "PasswordAuthentication yes"`
+instead, preferably only over USB or the ADB forward below.
 
 **Step 4: Connect from your computer**
 
@@ -236,7 +244,6 @@ Host kali-tablet
     HostName 192.168.42.129
     Port 2222
     User root
-    StrictHostKeyChecking no
 ```
 
 Then simply: `ssh kali-tablet`
